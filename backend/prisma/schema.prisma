@@ -1,0 +1,665 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// AUTHENTICATION & ROLES
+// ==========================================
+
+enum RoleName {
+  OWNER
+  ADMIN
+}
+
+model Role {
+  id          Int      @id @default(autoincrement())
+  name        RoleName @unique
+  description String?
+  users       User[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model User {
+  id           Int       @id @default(autoincrement())
+  fullName     String
+  email        String    @unique
+  phone        String?
+  passwordHash String
+  roleId       Int
+  role         Role      @relation(fields: [roleId], references: [id])
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  recordedPayments Payment[]
+  recordedExpenses Expense[]
+  announcements    Announcement[]
+  reminders        Reminder[]
+  activityLogs     ActivityLog[]
+  inventoryTxns    InventoryTransaction[]
+  rentRevisions    RentRevision[]
+
+  @@index([email])
+  @@index([roleId])
+}
+
+// ==========================================
+// RESIDENTS & DOCUMENTS
+// ==========================================
+
+enum ResidentStatus {
+  ACTIVE
+  CHECKED_OUT
+  ARCHIVED
+}
+
+enum IdProofType {
+  AADHAAR
+  PAN
+  PASSPORT
+  DRIVING_LICENSE
+  VOTER_ID
+  OTHER
+}
+
+model Resident {
+  id                 Int            @id @default(autoincrement())
+  residentCode       String         @unique // Auto-generated e.g. OR-2026-0001
+  fullName           String
+  profilePhotoUrl    String?
+  phone              String
+  email              String?
+  dateOfBirth        DateTime?
+  permanentAddress   String
+  emergencyContact   String
+  parentName         String
+  parentPhone        String
+  idProofType        IdProofType    @default(AADHAAR)
+  idProofNumber      String?
+  joiningDate        DateTime
+  expectedCheckoutAt DateTime?
+  checkoutDate       DateTime?
+  monthlyRent        Decimal        @db.Decimal(10, 2)
+  securityDeposit    Decimal        @db.Decimal(10, 2) @default(0)
+  advancePayment     Decimal        @db.Decimal(10, 2) @default(0)
+  status             ResidentStatus @default(ACTIVE)
+  notes              String?
+  isDeleted          Boolean        @default(false)
+  deletedAt          DateTime?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  documents       ResidentDocument[]
+  allocations     RoomAllocation[]
+  currentBed      Bed?               @relation("CurrentBedResident")
+  convertedFrom   Enquiry?           @relation("EnquiryConversion")
+  rentInvoices    RentInvoice[]
+  payments        Payment[]
+  deposits        Deposit[]
+  refunds         Refund[]
+  complaints      Complaint[]
+  visitors        Visitor[]
+  rentRevisions   RentRevision[]
+
+  @@index([residentCode])
+  @@index([fullName])
+  @@index([phone])
+  @@index([status])
+  @@index([isDeleted])
+}
+
+model ResidentDocument {
+  id           Int      @id @default(autoincrement())
+  residentId   Int
+  resident     Resident @relation(fields: [residentId], references: [id], onDelete: Cascade)
+  documentType String   // ID_PROOF, ADMISSION_FORM, OTHER
+  fileName     String
+  originalName String
+  mimeType     String
+  fileSize     Int
+  filePath     String
+  uploadedAt   DateTime @default(now())
+
+  @@index([residentId])
+}
+
+// ==========================================
+// ROOMS, BEDS & ALLOCATIONS
+// ==========================================
+
+enum RoomStatus {
+  AVAILABLE
+  FULL
+  MAINTENANCE
+}
+
+enum BedStatus {
+  AVAILABLE
+  OCCUPIED
+  MAINTENANCE
+}
+
+model RoomType {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique // Single, Double, Triple, Four Sharing, Dormitory
+  description String?
+  defaultRent Decimal? @db.Decimal(10, 2)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Room {
+  id               Int        @id @default(autoincrement())
+  roomNumber       String     @unique
+  floor            Int
+  section          String?    // e.g. First Floor, Second Floor, Separate House
+  roomType         String     // e.g. Single, Double, Triple, Four Sharing, Dormitory, Special, Hall, Store
+  capacity         Int
+  doubleCots       Int        @default(0)
+  singleCots       Int        @default(0)
+  attachedBathroom Boolean    @default(false)
+  amenities        String?
+  monthlyRent      Decimal    @db.Decimal(10, 2)
+  description      String?
+  status           RoomStatus @default(AVAILABLE)
+  isDeleted        Boolean    @default(false)
+  deletedAt        DateTime?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  beds        Bed[]
+  allocations RoomAllocation[]
+  complaints  Complaint[]
+  inventory   InventoryItem[]
+
+  @@index([roomNumber])
+  @@index([floor])
+  @@index([status])
+}
+
+model Bed {
+  id                Int       @id @default(autoincrement())
+  roomId            Int
+  room              Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  bedNumber         String    // e.g. 101-A, 101-B
+  status            BedStatus @default(AVAILABLE)
+  maintenanceNotes  String?
+  currentResidentId Int?      @unique
+  currentResident   Resident? @relation("CurrentBedResident", fields: [currentResidentId], references: [id])
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  allocations RoomAllocation[]
+
+  @@unique([roomId, bedNumber])
+  @@index([roomId])
+  @@index([status])
+}
+
+model RoomAllocation {
+  id           Int       @id @default(autoincrement())
+  residentId   Int
+  resident     Resident  @relation(fields: [residentId], references: [id])
+  roomId       Int
+  room         Room      @relation(fields: [roomId], references: [id])
+  bedId        Int
+  bed          Bed       @relation(fields: [bedId], references: [id])
+  allocatedAt  DateTime  @default(now())
+  releasedAt   DateTime?
+  isActive     Boolean   @default(true)
+  transferNote String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([residentId])
+  @@index([roomId])
+  @@index([bedId])
+  @@index([isActive])
+}
+
+// ==========================================
+// ENQUIRIES & ADMISSIONS
+// ==========================================
+
+enum EnquiryStatus {
+  NEW
+  CONTACTED
+  INTERESTED
+  CONFIRMED
+  CONVERTED
+  REJECTED
+}
+
+model Enquiry {
+  id                  Int           @id @default(autoincrement())
+  name                String
+  phone               String
+  email               String?
+  interestedRoomType  String
+  expectedJoiningDate DateTime?
+  enquiryDate         DateTime      @default(now())
+  source              String        @default("Walk-in") // Walk-in, Phone, Website, Referral, Social Media
+  notes               String?
+  followUpDate        DateTime?
+  status              EnquiryStatus @default(NEW)
+  convertedResidentId Int?          @unique
+  convertedResident   Resident?     @relation("EnquiryConversion", fields: [convertedResidentId], references: [id])
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  @@index([phone])
+  @@index([status])
+  @@index([followUpDate])
+}
+
+// ==========================================
+// RENT, PAYMENTS, DEPOSITS & REFUNDS
+// ==========================================
+
+enum InvoiceStatus {
+  PENDING
+  PARTIAL
+  PAID
+  OVERDUE
+  WAIVED
+}
+
+enum PaymentCategory {
+  MONTHLY_RENT
+  SECURITY_DEPOSIT
+  ADVANCE_RENT
+  OTHER_CHARGES
+  REFUND
+}
+
+enum PaymentMethod {
+  CASH
+  UPI
+  BANK_TRANSFER
+  OTHER
+}
+
+model RentInvoice {
+  id            Int           @id @default(autoincrement())
+  invoiceNumber String        @unique // e.g. INV-202604-0001
+  residentId    Int
+  resident      Resident      @relation(fields: [residentId], references: [id])
+  billingMonth  Int           // 1-12
+  billingYear   Int
+  baseAmount    Decimal       @db.Decimal(10, 2)
+  lateFee       Decimal       @db.Decimal(10, 2) @default(0)
+  discount      Decimal       @db.Decimal(10, 2) @default(0)
+  totalAmount   Decimal       @db.Decimal(10, 2)
+  paidAmount    Decimal       @db.Decimal(10, 2) @default(0)
+  dueDate       DateTime
+  status        InvoiceStatus @default(PENDING)
+  notes         String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  payments Payment[]
+
+  @@unique([residentId, billingMonth, billingYear])
+  @@index([residentId])
+  @@index([status])
+  @@index([billingYear, billingMonth])
+}
+
+model Payment {
+  id                   Int             @id @default(autoincrement())
+  paymentCode          String          @unique // e.g. PAY-2026-00001
+  residentId           Int
+  resident             Resident        @relation(fields: [residentId], references: [id])
+  invoiceId            Int?
+  invoice              RentInvoice?    @relation(fields: [invoiceId], references: [id])
+  amount               Decimal         @db.Decimal(10, 2)
+  paymentDate          DateTime        @default(now())
+  paymentMethod        PaymentMethod
+  category             PaymentCategory
+  transactionReference String?
+  notes                String?
+  recordedById         Int
+  recordedBy           User            @relation(fields: [recordedById], references: [id])
+  createdAt            DateTime        @default(now())
+
+  @@index([residentId])
+  @@index([invoiceId])
+  @@index([category])
+  @@index([paymentDate])
+}
+
+enum DepositStatus {
+  HELD
+  PARTIALLY_REFUNDED
+  REFUNDED
+  FORFEITED
+}
+
+model Deposit {
+  id               Int           @id @default(autoincrement())
+  residentId       Int
+  resident         Resident      @relation(fields: [residentId], references: [id])
+  amount           Decimal       @db.Decimal(10, 2)
+  deductedAmount   Decimal       @db.Decimal(10, 2) @default(0)
+  refundedAmount   Decimal       @db.Decimal(10, 2) @default(0)
+  deductionReason  String?
+  status           DepositStatus @default(HELD)
+  receivedDate     DateTime      @default(now())
+  settledDate      DateTime?
+  notes            String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  refunds Refund[]
+
+  @@index([residentId])
+  @@index([status])
+}
+
+model Refund {
+  id                   Int           @id @default(autoincrement())
+  refundCode           String        @unique
+  residentId           Int
+  resident             Resident      @relation(fields: [residentId], references: [id])
+  depositId            Int?
+  deposit              Deposit?      @relation(fields: [depositId], references: [id])
+  amount               Decimal       @db.Decimal(10, 2)
+  refundDate           DateTime      @default(now())
+  paymentMethod        PaymentMethod
+  transactionReference String?
+  reason               String?
+  createdAt            DateTime      @default(now())
+
+  @@index([residentId])
+  @@index([refundDate])
+}
+
+// ==========================================
+// EXPENSES
+// ==========================================
+
+model ExpenseCategory {
+  id          Int       @id @default(autoincrement())
+  name        String    @unique
+  description String?
+  isActive    Boolean   @default(true)
+  expenses    Expense[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model Expense {
+  id            Int             @id @default(autoincrement())
+  expenseCode   String          @unique // e.g. EXP-2026-0001
+  categoryId    Int
+  category      ExpenseCategory @relation(fields: [categoryId], references: [id])
+  description   String
+  amount        Decimal         @db.Decimal(10, 2)
+  expenseDate   DateTime
+  paymentMethod PaymentMethod
+  vendorName    String?
+  billFilePath  String?
+  billFileName  String?
+  notes         String?
+  recordedById  Int
+  recordedBy    User            @relation(fields: [recordedById], references: [id])
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([categoryId])
+  @@index([expenseDate])
+}
+
+// ==========================================
+// COMPLAINTS & MAINTENANCE
+// ==========================================
+
+enum ComplaintPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum ComplaintStatus {
+  NEW
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+model ComplaintCategory {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Complaint {
+  id                Int               @id @default(autoincrement())
+  complaintCode     String            @unique // e.g. CMP-2026-0001
+  residentId        Int?
+  resident          Resident?         @relation(fields: [residentId], references: [id])
+  roomId            Int?
+  room              Room?             @relation(fields: [roomId], references: [id])
+  category          String
+  description       String
+  complaintDate     DateTime          @default(now())
+  priority          ComplaintPriority @default(MEDIUM)
+  status            ComplaintStatus   @default(NEW)
+  resolutionDetails String?
+  resolvedDate      DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  attachments ComplaintAttachment[]
+
+  @@index([residentId])
+  @@index([status])
+  @@index([priority])
+}
+
+model ComplaintAttachment {
+  id           Int       @id @default(autoincrement())
+  complaintId  Int
+  complaint    Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  fileName     String
+  originalName String
+  mimeType     String
+  filePath     String
+  uploadedAt   DateTime  @default(now())
+
+  @@index([complaintId])
+}
+
+// ==========================================
+// VISITORS
+// ==========================================
+
+model Visitor {
+  id          Int       @id @default(autoincrement())
+  visitorName String
+  phone       String
+  residentId  Int
+  resident    Resident  @relation(fields: [residentId], references: [id])
+  purpose     String
+  visitDate   DateTime  @default(now())
+  entryTime   DateTime  @default(now())
+  exitTime    DateTime?
+  notes       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([residentId])
+  @@index([visitDate])
+  @@index([visitorName])
+}
+
+// ==========================================
+// NOTIFICATIONS, ANNOUNCEMENTS & REMINDERS
+// ==========================================
+
+model Announcement {
+  id               Int       @id @default(autoincrement())
+  title            String
+  message          String
+  announcementDate DateTime  @default(now())
+  expiryDate       DateTime?
+  isActive         Boolean   @default(true)
+  createdById      Int
+  createdBy        User      @relation(fields: [createdById], references: [id])
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([isActive])
+  @@index([announcementDate])
+}
+
+enum ReminderType {
+  RENT
+  CHECKOUT
+  ENQUIRY_FOLLOWUP
+  MAINTENANCE
+  GENERAL
+}
+
+model Reminder {
+  id          Int          @id @default(autoincrement())
+  title       String
+  description String?
+  dueDate     DateTime
+  type        ReminderType @default(GENERAL)
+  isCompleted Boolean      @default(false)
+  completedAt DateTime?
+  createdById Int
+  createdBy   User         @relation(fields: [createdById], references: [id])
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([dueDate])
+  @@index([isCompleted])
+  @@index([type])
+}
+
+// ==========================================
+// INVENTORY MANAGEMENT
+// ==========================================
+
+enum InventoryCondition {
+  NEW
+  GOOD
+  FAIR
+  DAMAGED
+  DISPOSED
+}
+
+enum InventoryTxnType {
+  PURCHASE
+  ADJUSTMENT
+  DAMAGED
+  DISPOSED
+  TRANSFER
+}
+
+model InventoryItem {
+  id            Int                @id @default(autoincrement())
+  itemCode      String             @unique // e.g. INV-ITEM-0001
+  itemName      String
+  category      String             // Beds, Mattresses, Pillows, Fans, Lights, Tables, Chairs, Cupboards, Other equipment
+  quantity      Int                @default(1)
+  minStockLevel Int                @default(2)
+  purchaseDate  DateTime?
+  purchasePrice Decimal?           @db.Decimal(10, 2)
+  roomId        Int?
+  room          Room?              @relation(fields: [roomId], references: [id])
+  locationLabel String?            // e.g. Store Room, Common Area, Room 101
+  condition     InventoryCondition @default(GOOD)
+  notes         String?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  transactions InventoryTransaction[]
+
+  @@index([category])
+  @@index([roomId])
+  @@index([condition])
+}
+
+model InventoryTransaction {
+  id            Int              @id @default(autoincrement())
+  itemId        Int
+  item          InventoryItem    @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  type          InventoryTxnType
+  quantityDelta Int
+  previousQty   Int
+  newQty        Int
+  notes         String?
+  recordedById  Int
+  recordedBy    User             @relation(fields: [recordedById], references: [id])
+  createdAt     DateTime         @default(now())
+
+  @@index([itemId])
+  @@index([type])
+}
+
+// ==========================================
+// AUDIT / ACTIVITY LOGS & SETTINGS
+// ==========================================
+
+model ActivityLog {
+  id          Int      @id @default(autoincrement())
+  userId      Int?
+  user        User?    @relation(fields: [userId], references: [id])
+  action      String   // e.g. RESIDENT_CREATED, PAYMENT_RECORDED, BED_ALLOCATED
+  entityType  String   // e.g. Resident, Payment, Room, Expense
+  entityId    String?
+  description String
+  metadata    Json?
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+
+  @@index([userId])
+  @@index([entityType])
+  @@index([createdAt])
+}
+
+model HostelSetting {
+  id                 Int      @id @default(1)
+  hostelName         String   @default("ONE ROOF Men's Hostel")
+  address            String   @default("123 Main Road, City Center")
+  contactNumber      String   @default("+91 98765 43210")
+  email              String   @default("admin@oneroofhostel.com")
+  logoPath           String?
+  defaultMonthlyRent Decimal  @db.Decimal(10, 2) @default(7500)
+  paymentDueDay      Int      @default(5) // Day of month (1-28)
+  lateFeeEnabled     Boolean  @default(false)
+  lateFeeAmount      Decimal  @db.Decimal(10, 2) @default(200)
+  lateFeeGraceDays   Int      @default(5)
+  currencySymbol     String   @default("₹")
+  updatedAt          DateTime @updatedAt
+}
+
+model RentRevision {
+  id            Int      @id @default(autoincrement())
+  residentId    Int
+  resident      Resident @relation(fields: [residentId], references: [id])
+  previousRent  Decimal  @db.Decimal(10, 2)
+  newRent       Decimal  @db.Decimal(10, 2)
+  effectiveDate DateTime
+  reason        String?
+  changedById   Int
+  changedBy     User     @relation(fields: [changedById], references: [id])
+  createdAt     DateTime @default(now())
+
+  @@index([residentId])
+  @@index([effectiveDate])
+}
